@@ -1,0 +1,46 @@
+@startuml
+title Saga: ошибка создания заявки на доставку (компенсации: возврат средств + снятие резерва)
+
+actor "Покупатель" as C
+participant "Mobile BFF" as BFF
+participant "Order\nService" as ORD
+box "Kafka" #F5F5F5
+  participant "PaymentSucceeded /\nDeliveryRequestFailed / RefundSucceeded /\nStockReleased / OrderCancelled" as K
+end box
+participant "Inventory\nService" as INV
+participant "Payment\nService" as PAY
+participant "Delivery\nService" as DLV
+participant "Логистический\nпровайдер" as LP
+participant "Notification\nService" as NOT
+
+== Успешные шаги до ошибки ==
+K -> INV: OrderCreated
+INV -> K: StockReserved
+K -> PAY: StockReserved
+PAY -> GW: Создать платёж
+GW -> PAY: Вебхук: платёж подтверждён
+PAY -> K: PaymentSucceeded
+
+K -> DLV: PaymentSucceeded
+DLV -> LP: Заявка на доставку
+LP --> DLV: Ошибка: заявка отклонена\n(недоступность провайдера)
+DLV -> K: DeliveryRequestFailed
+
+== Компенсации (в обратном порядке шагов) ==
+K -> PAY: DeliveryRequestFailed
+PAY -> GW: Возврат средств покупателю
+GW -> PAY: Возврат подтверждён
+PAY -> K: RefundSucceeded
+
+K -> INV: RefundSucceeded
+INV -> INV: Снять резерв
+INV -> K: StockReleased
+
+K -> ORD: DeliveryRequestFailed, RefundSucceeded, StockReleased
+ORD -> ORD: status = CANCELLED
+ORD -> K: OrderCancelled
+
+K -> NOT: OrderCancelled, RefundSucceeded, StockReleased
+NOT --> C: Уведомление: «Доставка недоступна,\nсредства возвращены»
+NOT --> C: Уведомление продавцу не требуется\n(заказ не передан в подготовку)
+@enduml

@@ -1,0 +1,42 @@
+@startuml
+title Saga: ошибка оплаты (компенсация: снятие резерва)
+
+actor "Покупатель" as C
+participant "Mobile BFF" as BFF
+participant "Order\nService" as ORD
+box "Kafka" #F5F5F5
+  participant "OrderCreated / StockReserved /\nPaymentFailed / StockReleased / OrderCancelled" as K
+end box
+participant "Inventory\nService" as INV
+participant "Payment\nService" as PAY
+participant "Платёжный\nшлюз" as GW
+participant "Notification\nService" as NOT
+
+C -> BFF: Оформить заказ
+BFF -> ORD: POST /orders
+ORD -> ORD: Сохранить заказ (status = PENDING)
+ORD -> K: OrderCreated
+BFF --> C: 202 Accepted (orderId, статус «Ожидает оплаты»)
+
+K -> INV: OrderCreated
+INV -> INV: Товары зарезервированы
+INV -> K: StockReserved
+
+K -> PAY: StockReserved
+PAY -> GW: Создать платёж
+C -> GW: Подтверждает оплату (данные карты)
+GW -> PAY: Вебхук: платёж отклонён\n(недостаточно средств)
+PAY -> K: PaymentFailed
+
+== Компенсации ==
+K -> INV: PaymentFailed
+INV -> INV: Снять резерв
+INV -> K: StockReleased
+
+K -> ORD: PaymentFailed, StockReleased
+ORD -> ORD: status = CANCELLED
+ORD -> K: OrderCancelled
+
+K -> NOT: OrderCancelled, StockReleased
+NOT --> C: Уведомление: «Оплата не прошла, заказ отменён,\nрезерв снят»
+@enduml

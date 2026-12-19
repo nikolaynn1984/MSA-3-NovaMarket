@@ -1,0 +1,71 @@
+@startuml
+!include <C4/C4_Container>
+
+title Контейнерная диаграмма (C2) — NovaMarket (MVP, EDA)
+
+Person(customer, "Покупатель", "Мобильное приложение")
+Person(seller, "Продавец", "Мобильное приложение")
+
+System_Boundary(platform, "NovaMarket") {
+
+  Container(nginx, "NGINX", "API Gateway / reverse proxy: маршрутизация, TLS, rate limiting, аутентификация на входе")
+
+  Container(bff, "Mobile BFF Service", "Backend-for-Frontend: агрегация ответов для мобильного канала, быстрый отклик UI")
+
+  Container(catalog, "Catalog Service", "Каталог товаров: цены, описания, фильтры, карточка товара")
+  ContainerDb(catalogDb, "catalog-db", "PostgreSQL", "Товары, категории, цены, рейтинги")
+
+  Container(cart, "Cart Service", "Корзина покупателя")
+  ContainerDb(cartDb, "cart-db", "Redis", "Состояние корзин (TTL), быстрые чтения")
+
+  Container(review, "Review Service", "Отзывы покупателей")
+  ContainerDb(reviewDb, "review-db", "PostgreSQL", "Отзывы, оценки")
+
+  Container(order, "Order Service", "Жизненный цикл заказа, статусы, история заказов")
+  ContainerDb(orderDb, "order-db", "PostgreSQL", "Заказы, позиции заказа, статусы")
+
+  Container(inventory, "Inventory Service", "Наличие и резервирование товаров на складе")
+  ContainerDb(inventoryDb, "inventory-db", "PostgreSQL", "Остатки, резервы")
+
+  Container(payment, "Payment Service", "Интеграция с платёжным шлюзом, привязка карт")
+  ContainerDb(paymentDb, "payment-db", "PostgreSQL", "Платежи, привязанные карты (токены)")
+
+  Container(delivery, "Delivery Service", "Заявки в логистическую службу, трек-номера, статусы доставки")
+  ContainerDb(deliveryDb, "delivery-db", "PostgreSQL", "Заявки на доставку")
+
+  Container(notification, "Notification Service", "Уведомления покупателям и продавцам (push, e-mail)")
+
+  ContainerQueue(kafka, "Kafka", "Событийный брокер: топики доменных событий Saga")
+}
+
+System_Ext(payExt, "Платёжный шлюз", "Внешняя платёжная система")
+System_Ext(logistics, "Логистический провайдер", "Внешняя служба доставки")
+
+' --- Синхронные вызовы (читающие операции и команды с быстрым откликом) ---
+Rel(customer, nginx, "HTTPS")
+Rel(seller, nginx, "HTTPS")
+Rel(nginx, bff, "Проксирование")
+Rel(bff, catalog, "Чтение каталога (REST/gRPC)")
+Rel(bff, cart, "Чтение/изменение корзины")
+Rel(bff, review, "Чтение отзывов")
+Rel(bff, order, "Создание заказа, чтение статусов")
+Rel(bff, notification, "Получение уведомлений (poll/push)")
+
+' --- Асинхронные события через брокер ---
+Rel(order, kafka, "Публикация OrderCreated, OrderCancelled")
+Rel(inventory, kafka, "Публикация StockReserved, StockReservationFailed, StockReleased")
+Rel(payment, kafka, "Публикация PaymentSucceeded, PaymentFailed, RefundSucceeded")
+Rel(delivery, kafka, "Публикация DeliveryConfirmed, DeliveryRequestFailed, DeliveryCancelled")
+Rel(notification, kafka, "Публикация SellerNotified, CustomerNotified")
+
+Rel(kafka, order, "Потребление событий Saga (обновление статуса)")
+Rel(kafka, inventory, "Потребление OrderCreated, PaymentFailed, RefundSucceeded")
+Rel(kafka, payment, "Потребление StockReserved, DeliveryRequestFailed")
+Rel(kafka, delivery, "Потребление PaymentSucceeded")
+Rel(kafka, notification, "Потребление всех доменных событий")
+
+' --- Исходящие интеграции ---
+Rel(payment, payExt, "Создание/подтверждение платежа, вебхуки")
+Rel(delivery, logistics, "Создание заявки на доставку, трек-номер")
+
+@enduml

@@ -1,0 +1,46 @@
+@startuml
+title Saga: успешное оформление заказа
+
+actor "Покупатель" as C
+participant "Mobile BFF" as BFF
+participant "Order\nService" as ORD
+box "Kafka" #F5F5F5
+  participant "OrderCreated / StockReserved /\nPaymentSucceeded / DeliveryConfirmed" as K
+end box
+participant "Inventory\nService" as INV
+participant "Payment\nService" as PAY
+participant "Платёжный\nшлюз" as GW
+participant "Delivery\nService" as DLV
+participant "Логистический\nпровайдер" as LP
+participant "Notification\nService" as NOT
+
+C -> BFF: Оформить заказ (состав, адрес, способ оплаты)
+BFF -> ORD: POST /orders
+ORD -> ORD: Сохранить заказ (status = PENDING)
+ORD -> K: OrderCreated
+BFF --> C: 202 Accepted (orderId, статус «Ожидает оплаты»)
+
+K -> INV: OrderCreated
+INV -> INV: Проверить наличие, зарезервировать товары
+INV -> K: StockReserved
+
+K -> PAY: StockReserved
+PAY -> GW: Создать платёж
+GW --> PAY: Ссылка на платёжную страницу
+PAY -> NOT: PaymentPageReady (для redirect)
+C -> GW: Подтверждает оплату (данные карты)
+GW -> PAY: Вебхук: платёж подтверждён
+PAY -> K: PaymentSucceeded
+
+K -> DLV: PaymentSucceeded
+DLV -> LP: Заявка на доставку (адрес, получатель, товары)
+LP --> DLV: Заявка принята (трек-номер)
+DLV -> K: DeliveryConfirmed
+
+K -> NOT: PaymentSucceeded, DeliveryConfirmed
+NOT -> NOT: Уведомить продавца (SellerNotified)\nУведомить покупателя (CustomerNotified)
+
+K -> ORD: PaymentSucceeded, DeliveryConfirmed
+ORD -> ORD: status = «Передан в доставку»,\nтрек-номер сохранён
+ORD --> C: статус заказа обновлён
+@enduml
