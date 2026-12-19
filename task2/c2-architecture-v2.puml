@@ -1,0 +1,49 @@
+@startuml c2-architecture-v2
+!include <C4/C4_Container>
+
+title Контейнерная диаграмма NovaMarket (v2) — сценарий «История покупок»
+
+Person(customer, "Покупатель", "Мобильное приложение")
+System_Ext(psp, "Платёжный шлюз", "Внешняя платёжная система")
+System_Ext(carrier, "Логистический провайдер", "Внешняя служба доставки")
+
+System_Boundary(ng, "Kubernetes Cluster") {
+    Container(nginx, "NGINX", "Gateway / Proxy", "TLS-терминация, маршрутизация, балансировка")
+    Container(bff, "Mobile BFF", "BFF Service", "Агрегация ответов для мобильного клиента, отдача истории заказов")
+    Container(catalog, "Catalog Service", "Catalog", "Каталог товаров, категории, цены")
+    Container(review, "Review Service", "Review", "Отзывы покупателей")
+    Container(cart, "Cart Service", "Cart", "Корзина покупателя")
+    Container(order, "Order Service", "Order", "Жизненный цикл заказа, Saga-хореография")
+    Container(inventory, "Inventory Service", "Inventory", "Резервы и остатки на складе")
+    Container(payment, "Payment Service", "Payment", "Интеграция с платёжным шлюзом")
+    Container(delivery, "Delivery Service", "Delivery", "Заявки на доставку, трек-номера")
+    Container(notif, "Notification Service", "Notification", "Push/e-mail/SMS покупателям и продавцам")
+    Container(history, "Order History Service", "History", "Read-модель истории заказов: подписан на события Saga, строит проекцию для ЛК")
+    ContainerDb(historyDb, "history-db", "PostgreSQL", "Денормализованная read-модель заказов")
+    ContainerQueue(kafka, "Kafka", "Message Broker", "Событийное взаимодействие, ключ партиции = orderId")
+}
+
+Rel(customer, nginx, "HTTPS")
+Rel(nginx, bff, "/api/bff/**")
+Rel(nginx, catalog, "/api/catalog/**")
+Rel(nginx, cart, "/api/cart/**")
+Rel(nginx, review, "/api/reviews/**")
+Rel(nginx, order, "/api/orders/**")
+
+Rel(bff, history, "GET /history (один запрос — готовая проекция)")
+Rel(bff, catalog, "товары в карточках (синхронно)")
+Rel(customer, psp, "оплата на платёжной странице")
+Rel(payment, psp, "API платежей, webhook подтверждения")
+Rel(delivery, carrier, "создание заявки, трек-номер")
+
+Rel(order, kafka, "OrderCreated, PaymentSucceeded, OrderCancelled")
+Rel(payment, kafka, "PaymentSucceeded, PaymentFailed, RefundSucceeded")
+Rel(inventory, kafka, "StockReserved, StockReservationFailed, StockReleased")
+Rel(delivery, kafka, "DeliveryConfirmed, DeliveryCompleted, DeliveryCancelled")
+Rel(notif, kafka, "SellerNotified, CustomerNotified")
+Rel(history, kafka, "подписка: все события Saga")
+
+Rel(history, historyDb, "читает/пишет проекцию")
+Rel(order, notif, "события статусов заказа")
+
+@enduml
