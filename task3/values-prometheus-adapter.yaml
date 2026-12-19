@@ -1,0 +1,20 @@
+# Prometheus Adapter: превращает rate(http_requests_total[2m]) из Prometheus
+# в custom-метрику http_requests_per_second для Custom Metrics API.
+prometheus:
+  url: http://prometheus-kube-prometheus-prometheus.monitoring.svc
+  port: 9090
+
+rules:
+  default: false
+  custom:
+    - seriesQuery: 'http_requests_total{namespace="default"}'
+      resources:
+        overrides:
+          namespace:
+            resource: namespace
+          pod:
+            resource: pod
+      name:
+        matches: "^http_requests_total$"
+        as: http_requests_per_second
+      metricsQuery: 'sum(rate(<<series>>{<<labelMatchers>>}[2m])) by (<<grouping>>)'
